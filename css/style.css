@@ -523,3 +523,10 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 .eqrank.r-E { background: #7e9b6f; } .eqrank.r-D { background: #6f9b97; } .eqrank.r-C { background: #6f86c0; }
 .eqrank.r-B { background: #6ea8fe; } .eqrank.r-A { background: #9b7fe0; } .eqrank.r-S { background: #e0b15a; }
 .eqrank.r-Z { background: #ff9d6e; } .eqrank.r-Zp { background: #ff7ab0; } .eqrank.r-Godly { background: #ffd34d; color: #3a2a00; }
+
+/* キャラの絞り込み: 種類ごとの見出しと、タグ系の選択欄（§52） */
+.filter-section { margin-top: 6px; }
+.filter-section .filter-label { font-size: 11px; font-weight: 800; color: var(--muted); }
+.filter-section .chip-row { margin-top: 2px; }
+.tag-group-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; margin-top: 6px; }
+.tag-group-grid select { width: 100%; }
