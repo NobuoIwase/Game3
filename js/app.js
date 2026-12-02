@@ -90,12 +90,28 @@ function abilitySummary(def) {
 const RARITY_ORDER = { ULTRA: 6, LEGEND: 5, SPARKING: 4, EXTREME: 3, HERO: 2 };
 const CHAR_RARITIES = ['HERO', 'EXTREME', 'SPARKING', 'LEGEND', 'ULTRA'];
 const STYLE_TAGS = [13000, 13001, 13002, 13003]; // 援護/防御/打撃/射撃タイプ
+/**
+ * キャラのタグを種類ごとに分ける（§52）。タグIDの番台で種類が決まっている:
+ *   0〜8999 タグ（陣営・種族など）/ 9000番台 イベント・期間 / 10000番台 性別 / 12000番台 レアリティ /
+ *   13000番台 タイプ / 15000番台 属性（色）/ 20000〜49999 エピソード / 50000番台・70000番台 キャラクター /
+ *   60000番台 カード番号（名前・カード番号の検索で足りるので絞り込みには出さない）
+ * 以前は全種類を1つの入力欄に混ぜていて、能力名やカード番号と並んで探しにくかった
+ */
+const TAG_GROUPS = [
+  { key: 'tag', label: 'タグ', test: (id) => id < 9000 },
+  { key: 'episode', label: 'エピソード', test: (id) => id >= 20000 && id < 50000 },
+  { key: 'chara', label: 'キャラクター', test: (id) => (id >= 50000 && id < 60000) || (id >= 70000 && id < 80000) },
+  { key: 'event', label: 'イベント・期間', test: (id) => id >= 9000 && id < 10000 },
+];
+const GENDER_TAGS = [10000, 10001, 10002, 10003]; // 男/女/不明/その他
 
 function defaultCharFilter() {
   return {
     q: '', sort: 'id', desc: true,
     els: [], rarities: [], ll: false, styles: [],
     owned: '', zenkai: false, tagName: '', zStat: '',
+    tagSel: { tag: '', episode: '', chara: '', event: '' }, // 種類ごとの指定（§52）。どれもAND
+    genders: [],
     siteTags: [], // サイト内タグ（§33）。複数選んだらAND
     showAbility: false, // タイルにZ/ZENKAIアビの数値を出す（§40）
   };
@@ -117,9 +133,12 @@ function charBoostsStat(def, stat) {
 
 function applyCharSortFilter(defs, f) {
   const q = f.q.trim();
+  // 旧形式（名前1つ）の保存データも読めるようにしておく
   const tagId = f.tagName
     ? Number(Object.entries(state.game.tags).find(([, n]) => n === f.tagName)?.[0])
     : null;
+  const sel = Object.values(f.tagSel || {}).filter((v) => v !== '' && v != null).map(Number);
+  const genders = f.genders || [];
   let list = defs.filter((d) =>
     (!q || (d.name || '').includes(q) || (d.card_no || '').includes(q)) &&
     (f.els.length === 0 || f.els.some((e2) => (d.elements || [d.element]).includes(e2))) &&
@@ -129,6 +148,8 @@ function applyCharSortFilter(defs, f) {
     (f.owned === '' || (f.owned === 'owned') === isOwned(d.id)) &&
     (!f.zenkai || d.zenkai) &&
     (tagId == null || Number.isNaN(tagId) || (d.tags || []).includes(tagId)) &&
+    sel.every((t) => (d.tags || []).includes(t)) &&
+    (genders.length === 0 || genders.some((t) => (d.tags || []).includes(t))) &&
     (!f.zStat || charBoostsStat(d, f.zStat)) &&
     (f.siteTags.length === 0 || f.siteTags.every((t) => (d.site_tags || []).includes(t))));
 
@@ -273,6 +294,26 @@ function charFilterControls(f, onChange) {
     const i = arr.indexOf(v);
     if (i >= 0) arr.splice(i, 1); else arr.push(v);
   };
+  // 旧形式の保存データを補う（§52）
+  if (!f.tagSel) f.tagSel = { tag: '', episode: '', chara: '', event: '' };
+  if (!f.genders) f.genders = [];
+  // 1体以上に付いているタグだけを、種類ごとに該当数つきで出す
+  const tagCount = new Map();
+  for (const d of Object.values(state.game.characters)) {
+    for (const t of new Set(d.tags || [])) tagCount.set(t, (tagCount.get(t) || 0) + 1);
+  }
+  const section = (label, ...chips) => el('div', { class: 'filter-section' },
+    el('div', { class: 'filter-label' }, label), el('div', { class: 'chip-row' }, ...chips));
+  const tagSelect = (g) => {
+    const ids = [...tagCount.keys()].filter((id) => g.test(id) && state.game.tags[String(id)]);
+    // エピソードは時系列（ID順）、それ以外は名前順
+    ids.sort(g.key === 'episode' ? (a, b) => a - b : (a, b) => tagName(a).localeCompare(tagName(b), 'ja'));
+    return el('label', {}, g.label,
+      el('select', { onchange: (e) => { f.tagSel[g.key] = e.target.value; onChange(); } },
+        el('option', { value: '', selected: !f.tagSel[g.key] }, '指定なし'),
+        ids.map((id) => el('option', { value: String(id), selected: String(f.tagSel[g.key]) === String(id) },
+          `${tagName(id)}（${tagCount.get(id)}）`))));
+  };
   return el('div', {},
     el('div', { class: 'filter-row sticky-bar' },
       el('input', {
@@ -289,23 +330,24 @@ function charFilterControls(f, onChange) {
       }, f.desc ? '降順▼' : '昇順▲')),
     el('details', {},
       el('summary', {}, 'フィルタ'),
-      el('div', { class: 'chip-row' },
+      section('レアリティ',
         CHAR_RARITIES.map((r) => chip(r, () => f.rarities.includes(r), () => toggleIn(f.rarities, r))),
-        chip('LL', () => f.ll, () => { f.ll = !f.ll; })),
-      el('div', { class: 'chip-row' },
-        ELEMENTS.map((e2) => chip(e2, () => f.els.includes(e2), () => toggleIn(f.els, e2)))),
-      el('div', { class: 'chip-row' },
-        STYLE_TAGS.map((t) => chip(tagName(t), () => f.styles.includes(t), () => toggleIn(f.styles, t))),
+        chip('LL', () => f.ll, () => { f.ll = !f.ll; }),
         chip('ZENKAI', () => f.zenkai, () => { f.zenkai = !f.zenkai; })),
-      el('div', { class: 'chip-row' },
+      section('色（属性）',
+        ELEMENTS.map((e2) => chip(e2, () => f.els.includes(e2), () => toggleIn(f.els, e2)))),
+      section('タイプ',
+        STYLE_TAGS.map((t) => chip(tagName(t), () => f.styles.includes(t), () => toggleIn(f.styles, t)))),
+      section('性別',
+        GENDER_TAGS.filter((t) => tagCount.get(t)).map((t) => chip(tagName(t), () => f.genders.includes(t), () => toggleIn(f.genders, t)))),
+      section('獲得',
         chip('獲得済み', () => f.owned === 'owned', () => { f.owned = f.owned === 'owned' ? '' : 'owned'; }),
         chip('未獲得', () => f.owned === 'unowned', () => { f.owned = f.owned === 'unowned' ? '' : 'unowned'; })),
+      el('div', { class: 'tag-group-grid' }, TAG_GROUPS.map((g) => tagSelect(g))),
+      f.tagName
+        ? el('p', { class: 'small-note' }, `以前の指定「${f.tagName}」も有効です（リセットで解除）。`)
+        : null,
       el('div', { class: 'row' },
-        el('label', {}, 'タグ・エピソード指定',
-          el('input', {
-            type: 'text', list: 'tag-datalist', value: f.tagName, placeholder: '指定なし',
-            onchange: (e) => { f.tagName = e.target.value.trim(); onChange(); },
-          })),
         el('label', {}, 'Z/ZENKAIアビ効果',
           el('select', { onchange: (e) => { f.zStat = e.target.value; onChange(); } },
             el('option', { value: '', selected: f.zStat === '' }, '指定なし'),
@@ -317,8 +359,7 @@ function charFilterControls(f, onChange) {
         class: 'btn secondary small',
         onclick: () => { Object.assign(f, defaultCharFilter()); onChange(true); },
       }, 'リセット')),
-    el('datalist', { id: 'tag-datalist' },
-      Object.values(state.game.tags).sort().map((n) => el('option', { value: n }))));
+  );
 }
 // 重みは「Σ 重み × ❸（絶対値）」の空間の値（§17）。ステータスごとに ❶ の桁が大きく違う
 // （体力 ≈160万 / 攻撃 ≈22万 / 防御 ≈15万）ため、「特化（総合重視）」系は桁を補正した重みにしている
