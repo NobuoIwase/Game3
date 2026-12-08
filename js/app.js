@@ -1232,6 +1232,7 @@ function renderParty() {
     members.map(memberCard),
     renderOptimizerPanel(),
     renderSuggestionCard(),
+    renderStarPotentialCard(),
     renderZenkaiSuggestCard()));
   ui._prevRel = { ...relations };
   ui._flashCards = false;
@@ -1466,6 +1467,92 @@ async function applySuggestion() {
   ui._flashCards = true;
   renderParty();
   showMsg('ok', '提案の最適化を適用しました。');
+}
+
+const POT_STARS = 14;
+/**
+ * ★未編集のゼンカイ枠候補を★14にしたら、ゼンカイ枠がどう変わってどれだけ強くなるか（§54）。
+ * - 1体ずつ: その候補だけを★14にして選び直し、選ばれたらフラグも組み直して伸び率を出す
+ * - まとめて: ★未編集の候補を全部★14にした場合
+ * リーダーは最適化で決まったものに固定する（比較を揃えるため）
+ */
+async function computeStarPotential(c) {
+  const leaderId = c.best.leaders[0];
+  const baseAbs = c.best.abs;
+  if (!(baseAbs > 0)) return null;
+  const curIds = (c.best.zenkai || []).map((z) => String(z.id));
+  const boosted = (m) => ({ character: m.character, my: { ...m.my, stars: POT_STARS } });
+  const evalWith = (cands) => {
+    const zPick = pickZenkaiMembers({
+      battleMembers: c.battleMembersOnly, candidates: cands,
+      weights: c.weights, weightsById: c.battleStyle.wById, effectMap: state.game.effectMap, leaderId,
+      objective: c.zObjective, aceId: c.aceMode ? String(ui.opt.aceId) : undefined, aceWeight: ui.opt.aceKeep,
+    });
+    const byId = new Map(cands.map((m) => [String(m.character.id), m]));
+    const mem = [...c.battleMembersOnly, ...zPick.map((z) => byId.get(String(z.id))).filter(Boolean)];
+    const ctx = battleContexts(mem);
+    const so = c.styleOverridesFor(mem);
+    const r = optimizeParty({
+      ...c.baseParams, members: mem, contexts: ctx,
+      weightsById: Object.keys(so.wById).length ? so.wById : undefined,
+      itemsCache: c.itemsCache, leaderId,
+    });
+    return { ids: zPick.map((z) => String(z.id)), abs: c.absScoreOf(r, mem, ctx, so.wById) };
+  };
+  const unedited = c.zenkaiCandidates.filter((m) => !starsEdited(m.character.id));
+  if (unedited.length === 0) return { rows: [], all: null, unedited: 0 };
+  // 1体ずつ試す候補: ★14にしたときの採点の上位（今の枠も含めて最大10体）
+  const boostedAll = c.zenkaiCandidates.map((m) => (starsEdited(m.character.id) ? m : boosted(m)));
+  const ranked = scoreZenkaiCandidates({
+    battleMembers: c.battleMembersOnly, candidates: unedited.map(boosted),
+    weights: c.weights, weightsById: c.battleStyle.wById, effectMap: state.game.effectMap, leaderId,
+  }).slice(0, 10).map((x) => String(x.id));
+  const rows = [];
+  for (const id of ranked) {
+    const cands = c.zenkaiCandidates.map((m) => (String(m.character.id) === id ? boosted(m) : m));
+    const r = evalWith(cands);
+    const gain = r.abs / baseAbs - 1;
+    if (!r.ids.includes(id) || gain <= 0.0005) continue;
+    const out = curIds.filter((x) => !r.ids.includes(x));
+    rows.push({ id, gain, inNow: curIds.includes(id), replaces: out });
+    await new Promise((res) => setTimeout(res, 0));
+  }
+  rows.sort((a, b) => b.gain - a.gain);
+  const all = evalWith(boostedAll);
+  return {
+    sig: partySig(), rows, unedited: unedited.length,
+    all: { gain: all.abs / baseAbs - 1, ids: all.ids },
+  };
+}
+
+/** ★を上げたら強くなる候補のカード（§54） */
+function renderStarPotentialCard() {
+  const p = ui.starPotential;
+  if (!p) return null;
+  if (p.sig !== partySig()) { ui.starPotential = null; return null; }
+  const pct = (g) => `+${fmt(g * 100, 1)}%`;
+  const nm = (id) => charDef(id)?.name || id;
+  const open = (id) => el('button', { class: 'btn secondary small', style: 'flex:none', onclick: () => openCharSheet(String(id)) }, '★を入力');
+  return el('div', { class: 'card sub-card' },
+    el('h3', {}, '★を上げたら強くなるゼンカイ枠候補'),
+    el('p', { class: 'small-note' },
+      `★を編集していないキャラ（${p.unedited}体）は ★7 として計算しています。`
+      + `それぞれを ★${POT_STARS} にした場合に、ゼンカイ枠がどう変わってバトル3体がどれだけ伸びるかです`
+      + '（リーダーは今の最適化結果に固定、フラグも組み直した値）。実際の★を入力すると、この一覧から外れて計算に反映されます。'),
+    p.rows.length
+      ? p.rows.map((r) => el('div', { class: 'effline', style: 'display:flex;gap:6px;align-items:center;justify-content:space-between' },
+          el('span', {},
+            el('b', {}, nm(r.id)), ` ${charDef(r.id)?.card_no || ''} `,
+            el('span', { class: 'ultra-cond-ok', style: 'font-weight:900' }, pct(r.gain)),
+            el('span', { class: 'small-note' }, r.inNow
+              ? '（今も枠にいる。★を上げるとさらに伸びる）'
+              : `（${r.replaces.map(nm).join('・') || '—'} と入れ替え）`)),
+          open(r.id)))
+      : el('p', { class: 'small-note' }, '★を上げても、今のゼンカイ枠より強くなる候補はありませんでした。'),
+    p.all && p.all.gain > 0.0005
+      ? el('p', { class: 'small-note', style: 'margin-top:4px' },
+          `★未編集のキャラを全員 ★${POT_STARS} にした場合: ${pct(p.all.gain)}（ゼンカイ枠: ${p.all.ids.map(nm).join('・')}）`)
+      : null);
 }
 
 function renderSuggestionCard() {
@@ -1962,6 +2049,23 @@ async function runOptimize() {
     console.warn('提案の計算に失敗:', e);
   }
 
+  // ★を上げたら入れ替えで強くなる候補（§54）。★を編集していないゼンカイ枠候補を★14にして選び直し、
+  // バトル3体の重み付き最終値（リーダー比較と同じ absScoreOf）がどれだけ伸びるかを測る
+  ui.starPotential = null;
+  if (autoZenkai && best.zenkai) {
+    const potMsg = showMsg('info', '★を上げた場合の入れ替え候補を計算中…');
+    try {
+      ui.starPotential = await computeStarPotential({
+        best, battleMembersOnly, zenkaiCandidates, weights, battleStyle, zObjective, aceMode,
+        baseParams, itemsCache, absScoreOf, styleOverridesFor,
+      });
+    } catch (e) {
+      console.warn('★の伸びしろの計算に失敗:', e);
+    } finally {
+      potMsg.remove();
+    }
+  }
+
   // タイプ別特化の逆転チェック: タイプに合わせて組んだ結果が、パーティ目標のまま組んだ場合より
   // 弱いキャラがいれば通知する（§12: 打撃で組んだ打撃キャラが射撃で組むより弱いケース）
   const styleNotes = [];
@@ -2386,9 +2490,19 @@ function renderChars() {
 }
 
 /** 限界突破（星）の選択（★0〜★14。★7以上でSLOT4解放・ZアビIV等に影響） */
+/**
+ * そのキャラの★を利用者が編集したか（§54）。編集していないキャラは ★7 の仮置きなので、
+ * 「★を上げたら入れ替えで強くなる」候補として見せる。§54 より前の保存データは
+ * 編集の記録が無いので、★7 以外なら編集済みとみなす
+ */
+function starsEdited(cid) {
+  const my = charMy(cid);
+  return !!my && (my.stars_set === true || Number(my.stars ?? 7) !== 7);
+}
+
 function starsSelect(my, onchange) {
   return el('select', {
-    onchange: (e) => { my.stars = Number(e.target.value); onchange?.(); },
+    onchange: (e) => { my.stars = Number(e.target.value); my.stars_set = true; onchange?.(); },
   }, Array.from({ length: 15 }, (_, i) =>
     el('option', { value: i, selected: Number(my.stars) === i }, `★${i}${i >= 7 ? '（SLOT4有効）' : ''}`)));
 }
@@ -2399,6 +2513,7 @@ function starsSelectCompact(cid, my) {
     style: 'width:auto;display:inline-block;padding:1px 4px;margin:0;font-size:11px',
     onchange: async (e) => {
       my.stars = Number(e.target.value);
+      my.stars_set = true;
       if (!charMy(cid)) state.my.characters[String(cid)] = my;
       await persistMy();
       renderParty();
