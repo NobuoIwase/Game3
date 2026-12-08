@@ -537,6 +537,7 @@ function defaultCharMy(def) {
   return {
     stars: 7, equip_slots: 3,
     boost: { ...zeroStats(), ...(def?.soul_max || {}) },
+    arts_lv: { s: 99, b: 99, p: 99 }, // アーツブーストLv（打撃/射撃/特殊 — §53）
     total_override: {},
     z_level: 'auto', deploy_z_level: 'auto', zenkai_level: 'auto',
     zenkai_lv: ZENKAI_DEFAULT_LEVEL, // ZENKAIレベル（ZENKAIソウル依存。星とは別 — §38）
@@ -2606,10 +2607,21 @@ function openCharSheet(cid) {
           class: 'btn secondary small',
           onclick: () => { m2.boost = zeroStats(); openCharSheet(cid); },
         }, '0にする')),
+      el('h3', {}, 'アーツブーストLv（1〜99）'),
+      (() => {
+        if (!m2.arts_lv) m2.arts_lv = { s: 99, b: 99, p: 99 };
+        return el('div', {},
+          el('div', { class: 'grid2' },
+            labeledNum('打撃アーツ（打撃攻撃力）', m2.arts_lv, 's'),
+            labeledNum('射撃アーツ（射撃攻撃力）', m2.arts_lv, 'b'),
+            labeledNum('特殊アーツ（打撃・射撃防御力）', m2.arts_lv, 'p')),
+          el('p', { class: 'small-note' },
+            'Lv99で各ステに +13,000。実機のステータス画面の「ブースト値」は ソウルブースト＋アーツブースト です。'));
+      })(),
       el('details', { open: Object.values(m2.total_override || {}).some((v) => v > 0) },
         el('summary', {}, '合計ステの実測値を入力（任意）'),
         el('p', { class: 'small-note' },
-          '取り込みデータの ❶ は完全限界突破時の理論値です。実機のステータス画面と数値がズレる場合は、画面左の「合計ステ」をここに入力すると ❶ = 合計ステ − ブースト値 で実測に合わせて計算します（0 = 理論値を使用）。'),
+          'ステータスは ★・ZENKAIレベル・ソウルブースト・アーツブーストから計算しています（友情ランクの小さな加算は未対応）。実機と数値がズレる場合は、実機のステータス画面の「合計ステ」をここに入力すると、それに合わせて計算します（0 = 計算値を使用）。'),
         el('div', { class: 'grid2' }, STATS.map((s) => {
           if (!m2.total_override) m2.total_override = {};
           if (m2.total_override[s] == null) m2.total_override[s] = 0;

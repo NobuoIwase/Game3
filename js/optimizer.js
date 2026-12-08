@@ -605,6 +605,24 @@ const rankIt = (sum, stars) => tr(fr(fr(STAR_RATE[stars] * sum) + sum));
 const mul1e4 = (param, spec) => tr(fr(fr(spec * 0.0001) * param));
 
 /**
+ * アーツブースト（§53）。アーツ種別ごとのLv（1〜99）で、対応するステに固定値が足される。
+ *   打撃アーツ→打撃攻撃力 / 射撃アーツ→射撃攻撃力 / 特殊アーツ→打撃・射撃防御力（体力には無し）
+ * 値はLvごとの表（参照サイトのデータ。4種とも同じ表で、Lv99 で 13,000）。
+ * 実機の「ブースト値」はソウル＋アーツブースト（＋友情ランクの小さな加算）で、
+ * DBL81-04S の実測（合計 273,617 ／ ブースト 42,080 ＝ ソウル 28,760 ＋ アーツ 13,000 ＋ 320）と一致する
+ */
+export const ARTS_BOOST_GAIN = [0, 333, 667, 1000, 1333, 1667, 2000, 2333, 2667, 3000, 3180, 3360, 3540, 3720, 3900, 4080, 4260, 4440, 4620, 4800, 4920, 5040, 5160, 5280, 5400, 5520, 5640, 5760, 5880, 6000, 6100, 6200, 6300, 6400, 6500, 6600, 6700, 6800, 6900, 7000, 7080, 7160, 7240, 7320, 7400, 7480, 7560, 7640, 7720, 7800, 7870, 7940, 8010, 8080, 8150, 8220, 8290, 8360, 8430, 8500, 8578, 8656, 8735, 8813, 8891, 8969, 9047, 9126, 9204, 9282, 9333, 9384, 9435, 9486, 9630, 9682, 9733, 9785, 9836, 10176, 10197, 10218, 10239, 10260, 10476, 10497, 10519, 10540, 10562, 10780, 10804, 11025, 11248, 11471, 11596, 11721, 11946, 12472, 13000];
+export const ARTS_BOOST_MAX_LV = 99;
+const ARTS_OF_STAT = { strike_atk: 's', blast_atk: 'b', strike_def: 'p', blast_def: 'p' };
+/** そのステにアーツブーストで足される値。未設定は Lv99（ソウルブースト最大と同じく「育成済み」を既定にする） */
+export function artsBoostOf(my, stat) {
+  const t = ARTS_OF_STAT[stat];
+  if (!t) return 0;
+  const lv = Math.max(1, Math.min(ARTS_BOOST_MAX_LV, Math.round(Number(my?.arts_lv?.[t] ?? ARTS_BOOST_MAX_LV)) || 1));
+  return ARTS_BOOST_GAIN[lv - 1] || 0;
+}
+
+/**
  * 曲線データ（stat_curve）から、★・ZENKAIレベル・ソウルブースト込みの合計ステと内訳を出す。
  * ブースト（ソウル＋ZENKAIの追加ステ）は能力補正%が掛からない部分として ❶ から分ける。
  * @returns {{base, boost, total}|null}
@@ -629,6 +647,10 @@ export function curveStat(character, my, stat) {
     v = r + soul2 + ex;
     boost = soul2 + ex;
   }
+  // アーツブーストは最後に足す（ZENKAIの倍率は掛からない）。能力補正%が掛からないブースト側
+  const arts = artsBoostOf(my, stat);
+  v += arts;
+  boost += arts;
   return { base: v - boost, boost, total: v };
 }
 
@@ -639,7 +661,11 @@ export function statBase(character, my, stat) {
   }
   const boost = Number(my?.boost?.[stat]) || 0;
   const override = Number(my?.total_override?.[stat]) || 0;
-  if (override > 0) return { base: override - boost, boost, total: override };
+  if (override > 0) {
+    // 実機の合計ステを入れた場合、ブースト＝ソウル＋アーツブースト（曲線のあるキャラ — §53）
+    const b2 = character.stat_curve ? boost + artsBoostOf(my, stat) : boost;
+    return { base: override - b2, boost: b2, total: override };
+  }
   // ★・ZENKAIレベルを反映した計算（曲線データがあるキャラ — §51）
   const cs = curveStat(character, my, stat);
   if (cs) return cs;
