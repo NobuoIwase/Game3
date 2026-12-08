@@ -1344,7 +1344,8 @@ test('§51 ★とZENKAIレベルで合計ステが変わる（参照サイトの
       pl: { strike_atk: 10004 },
     },
   };
-  const at = (stars, zl, extra = {}) => curveStat(ch, { stars, zenkai_lv: zl, boost: { strike_atk: 27939 }, ...extra }, 'strike_atk');
+  // アーツブースト（§53）を Lv1（0）にして、曲線の式だけを見る
+  const at = (stars, zl, extra = {}) => curveStat(ch, { stars, zenkai_lv: zl, boost: { strike_atk: 27939 }, arts_lv: { s: 1 }, ...extra }, 'strike_atk');
   assert.equal(STAR_RATE[14], 0.36);
   assert.equal(at(0, 0).total, 186175);
   assert.equal(at(14, 0, { zenkai_level: 0 }).total, 253198, '★14 は ★0 の約1.36倍');
@@ -1358,4 +1359,23 @@ test('§51 ★とZENKAIレベルで合計ステが変わる（参照サイトの
   // 実測の合計ステ入力（total_override）が最優先、曲線が無いキャラは従来どおり
   assert.equal(statBase(ch, { stars: 14, boost: { strike_atk: 1000 }, total_override: { strike_atk: 300000 } }, 'strike_atk').total, 300000);
   assert.equal(statBase({ stats: { strike_atk: 100000 } }, { stars: 14 }, 'strike_atk').total, 100000);
+});
+
+// §53: 実機の実測（DESIGN §2-4: 超サイヤ人4 孫悟空 DBL81-04S の打撃攻撃力）と照合する。
+// 実機: 合計ステ 273,617 / ブースト 42,080 → ❶ 231,537。
+// ブースト = ソウル 28,760 + アーツブースト Lv99 13,000 + 友情ランク 320（友情ランクは未対応）
+test('§53 実機の実測と ❶ が一致する（★14・アーツブーストLv99）', async () => {
+  const { statBase, artsBoostOf } = await import('../js/optimizer.js');
+  const chars = JSON.parse(readFileSync(new URL('../game_data/characters.json', import.meta.url), 'utf8'));
+  const d = Object.values(chars).find((x) => x.card_no === 'DBL81-04S');
+  const r = statBase(d, { stars: 14, boost: { strike_atk: 28760 } }, 'strike_atk');
+  assert.equal(r.base, 231537, '❶ は実機と完全一致');
+  assert.equal(r.total, 273617 - 320, '合計は友情ランクの 320 だけ低い');
+  // アーツブーストは攻撃・防御にだけ乗り、体力には乗らない
+  assert.equal(artsBoostOf({}, 'strike_atk'), 13000);
+  assert.equal(artsBoostOf({ arts_lv: { p: 40 } }, 'blast_def'), 7000);
+  assert.equal(artsBoostOf({}, 'hp'), 0);
+  // 実測の合計ステを入れた場合も、ブーストにアーツ分を含めて ❶ を出す
+  const o = statBase(d, { stars: 14, boost: { strike_atk: 28760 }, total_override: { strike_atk: 273617 } }, 'strike_atk');
+  assert.equal(o.base, 273617 - 28760 - 13000);
 });
