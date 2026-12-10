@@ -17,7 +17,7 @@ import * as FR from './frag_rank.js';
 import * as FE from './frag_effects.js';
 
 // アプリの版。sw.js の CACHE（dbl-frag-opt-<版>）と同じにする（テストで照合 — §57）
-const APP_VERSION = 'v56';
+const APP_VERSION = 'v57';
 import { isKnownRarity } from './rarity.js';
 import { parseCharacterListHTML, parseTagSelectHTML } from './parser.js';
 
@@ -385,14 +385,8 @@ const PRESETS = {
     label: '総合強化重視（補正%の合計を最大化）', percent: true,
     weights: { hp: 1, strike_atk: 1, blast_atk: 1, strike_def: 1, blast_def: 1 },
   },
-  // §58: クリティカルの本体値が入ったので、クリティカル重視の打撃特化を追加。
-  // 重みは ❸ の絶対値の空間。育成済みの打撃攻撃力 ❸（≈100万）とクリティカル ❸（≈4,500）の桁差は ≈220 で、
-  // 220 だと「+1%同士が等価」になり実データでは基礎クリティカルのフラグがほぼ選ばれない。
-  // 400（クリティカル+1% ≒ 打撃攻撃力+2%）にすると、打撃 −17% でクリティカル +19% の構成に切り替わる
-  strike_crit: {
-    label: '打撃特化（クリティカル重視）',
-    weights: { strike_atk: 1, critical: 400, hp: 0.08, strike_def: 0.6, blast_def: 0.6 },
-  },
+  // §59: 「打撃特化（クリティカル重視）」は削除。基礎クリティカル（クリティカル値）は発生率に関係しない
+  // （素の発生率は3〜5%で固定）との情報のため。保存済みの選択は balance に戻る（m.preset の検査）
   blast_total: { label: '射撃特化（総合重視）', weights: { blast_atk: 1, strike_atk: 0, hp: 0.08, strike_def: 0.6, blast_def: 0.6 } },
   blast_pure: { label: '完全射撃特化', weights: { blast_atk: 1 } },
   // 体力被回復量（heal_received）は擬似ステータス（§25: +1% = 重み×1,000点。
