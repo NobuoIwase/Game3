@@ -17,7 +17,7 @@ import * as FR from './frag_rank.js';
 import * as FE from './frag_effects.js';
 
 // アプリの版。sw.js の CACHE（dbl-frag-opt-<版>）と同じにする（テストで照合 — §57）
-const APP_VERSION = 'v55';
+const APP_VERSION = 'v56';
 import { isKnownRarity } from './rarity.js';
 import { parseCharacterListHTML, parseTagSelectHTML } from './parser.js';
 
@@ -384,6 +384,13 @@ const PRESETS = {
   total: {
     label: '総合強化重視（補正%の合計を最大化）', percent: true,
     weights: { hp: 1, strike_atk: 1, blast_atk: 1, strike_def: 1, blast_def: 1 },
+  },
+  // §58: クリティカルの本体値（❶ ≈ 1,300〜1,600 ×★）が入ったので、クリティカル重視の打撃特化を追加。
+  // 打撃攻撃力の ❶（≈25万）とクリティカルの ❶（≈2,500）の桁差 ≈100 を重みで補正し、
+  // 「クリティカル+1% ≒ 打撃攻撃力+1%」として扱う（発生率への効き方は公開検証が無いため等価と仮定）
+  strike_crit: {
+    label: '打撃特化（クリティカル重視）',
+    weights: { strike_atk: 1, critical: 100, hp: 0.08, strike_def: 0.6, blast_def: 0.6 },
   },
   blast_total: { label: '射撃特化（総合重視）', weights: { blast_atk: 1, strike_atk: 0, hp: 0.08, strike_def: 0.6, blast_def: 0.6 } },
   blast_pure: { label: '完全射撃特化', weights: { blast_atk: 1 } },

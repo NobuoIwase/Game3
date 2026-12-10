@@ -629,11 +629,21 @@ export function artsBoostOf(my, stat) {
  */
 export function curveStat(character, my, stat) {
   const cv = character.stat_curve;
-  if (!cv || !cv.max || !(Number(cv.max[stat]) > 0)) return null;
-  const mn = Number(cv.min?.[stat]) || 0, mx = Number(cv.max[stat]);
+  if (!cv) return null;
   const stars = Math.max(0, Math.min(14, Math.round(Number(my?.stars ?? 7)) || 0));
   const soul = Math.max(0, tr(Number(my?.boost?.[stat] ?? character.soul_max?.[stat] ?? 0) || 0));
-  let v = rankIt(levelStat(mn, mx, CHAR_MAX_LEVEL) + soul + mn, stars);
+  let v;
+  if (stat === 'critical' && Number(cv.lk) > 0) {
+    // §58: クリティカル = ★補正(本体値 lk + ソウル)。Lv補間は無い（実機5体で一致）
+    v = rankIt(Number(cv.lk) + soul, stars);
+  } else if (stat === 'ki_recovery' && Number(cv.ki) > 0) {
+    // §58: 気力回復速度 = 本体値 ki。★の影響を受けない（実機: ★5・★8・★9 とも本体値そのまま）
+    v = Number(cv.ki) + soul;
+  } else {
+    if (!cv.max || !(Number(cv.max[stat]) > 0)) return null;
+    const mn = Number(cv.min?.[stat]) || 0, mx = Number(cv.max[stat]);
+    v = rankIt(levelStat(mn, mx, CHAR_MAX_LEVEL) + soul + mn, stars);
+  }
   let boost = soul;
   // ZENKAI覚醒は ★7 以上が前提（§38）。zenkai_level === 0 は利用者が明示的に切ったもの
   const zLv = Math.max(0, Math.min(7, Math.round(Number(my?.zenkai_lv ?? ZENKAI_DEFAULT_LEVEL)) || 0));

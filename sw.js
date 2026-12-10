@@ -4,7 +4,7 @@
 // §57: 取り直しはブラウザの HTTP キャッシュ（GitHub Pages は max-age=600）を通さない。
 // 通すと、新しい版の Service Worker が古いファイルをキャッシュに入れてしまい、何度読み直しても古い画面のままになる。
 
-const CACHE = 'dbl-frag-opt-v55';
+const CACHE = 'dbl-frag-opt-v56';
 
 const PRECACHE = [
   './',

@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import {
   canEquip, statBase, autoAbilityLevel, memberAbilityGroups, abilityCorrections,
   partyAbilityCorrections, zRelationCounts, isTournamentOnly,
-  bestForCharacter, optimizeParty, characterDetail,
+  bestForCharacter, optimizeParty, characterDetail, curveStat,
 } from '../js/optimizer.js';
 
 const effectMap = JSON.parse(
@@ -1378,4 +1378,31 @@ test('§53 実機の実測と ❶ が一致する（★14・アーツブース�
   // 実測の合計ステを入れた場合も、ブーストにアーツ分を含めて ❶ を出す
   const o = statBase(d, { stars: 14, boost: { strike_atk: 28760 }, total_override: { strike_atk: 273617 } }, 'strike_atk');
   assert.equal(o.base, 273617 - 28760 - 13000);
+});
+
+// §58: クリティカル・気力回復速度の本体値（参照サイトの lk / ki）。実機のステータス画面5体と照合
+test('§58 クリティカル＝★補正(本体値＋ソウル)、気力回復速度＝本体値（★の影響なし）、ZENKAIは倍率を掛ける', () => {
+  const pl1 = (lk, ki) => ({ hp: 1, strike_atk: 1, blast_atk: 1, strike_def: 1, blast_def: 1, critical: lk, ki_recovery: ki });
+  const ch = (lk, ki, cri, extra = {}) => ({
+    zenkai: !!extra.pl,
+    soul_max: { critical: cri, ki_recovery: 0 },
+    stat_curve: { lk, ki, min: { hp: 1 }, max: { hp: 2 }, ex: extra.pl ? Array(7).fill({ critical: 0, ki_recovery: 0 }) : [], pl: extra.pl || null },
+  });
+  const cases = [
+    // [名前, キャラ, ★, 実機クリティカル, 実機気力回復速度]
+    ['超サイヤ人2 孫悟空 DBL102-01L', ch(1395, 2227, 2258), 8, 4493, 2227],
+    ['超サイヤ人4 孫悟空＆ベジータ DBL101-01L', ch(1338, 2338, 2254), 5, 4202, 2338],
+    ['超サイヤ人2 孫悟飯：少年期 DBL68-03U', ch(1546, 2588, 2250), 9, 4858, 2588],
+    ['孫悟飯：幼年期（アシスト：ピッコロ）DBL39-03S', ch(1403, 2390, 2240, { pl: pl1(10010, 10010) }), 14, 4958, 2392],
+    ['超サイヤ人3 孫悟空 DBL17-05S', ch(1433, 2375, 1590, { pl: pl1(11000, 11000) }), 10, 4321, 2612],
+  ];
+  for (const [name, c, stars, crit, ki] of cases) {
+    const my = { stars, zenkai_lv: 7 };
+    assert.equal(curveStat(c, my, 'critical').total, crit, `${name} クリティカル`);
+    assert.equal(curveStat(c, my, 'ki_recovery').total, ki, `${name} 気力回復速度`);
+  }
+  // ブースト（ソウル）は能力補正%の掛からない側。基礎クリティカルは本体側（合計−ソウル）に掛かる
+  const g = curveStat(cases[0][1], { stars: 8 }, 'critical');
+  assert.equal(g.boost, 2258);
+  assert.equal(g.base, 4493 - 2258);
 });
