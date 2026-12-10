@@ -1,8 +1,10 @@
 // Service Worker（DESIGN.md §7: オフライン動作）
 // 方針: stale-while-revalidate。キャッシュがあれば即返し、裏で更新する。
 // game_data の更新を確実に反映したいときは「データ」タブの「キャッシュを更新」を使う。
+// §57: 取り直しはブラウザの HTTP キャッシュ（GitHub Pages は max-age=600）を通さない。
+// 通すと、新しい版の Service Worker が古いファイルをキャッシュに入れてしまい、何度読み直しても古い画面のままになる。
 
-const CACHE = 'dbl-frag-opt-v54';
+const CACHE = 'dbl-frag-opt-v55';
 
 const PRECACHE = [
   './',
@@ -36,7 +38,9 @@ const PRECACHE = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)).then(() => self.skipWaiting())
+    caches.open(CACHE)
+      .then((cache) => cache.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -56,7 +60,8 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.open(CACHE).then(async (cache) => {
       const cached = await cache.match(req);
-      const network = fetch(req)
+      // navigate のリクエストは init 付きで作り直せないので URL で取り直す（同一オリジンのみ）
+      const network = fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
         .then((res) => {
           if (res && res.ok) cache.put(req, res.clone());
           return res;

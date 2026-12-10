@@ -15,6 +15,9 @@ import * as store from './store.js';
 import { placeChar, stillInParty, proudLeadersOf, sanitizeThird, PROUD_PER_TEAM_MAX } from './party_rules.js';
 import * as FR from './frag_rank.js';
 import * as FE from './frag_effects.js';
+
+// アプリの版。sw.js の CACHE（dbl-frag-opt-<版>）と同じにする（テストで照合 — §57）
+const APP_VERSION = 'v55';
 import { isKnownRarity } from './rarity.js';
 import { parseCharacterListHTML, parseTagSelectHTML } from './parser.js';
 
@@ -3736,6 +3739,7 @@ function renderData() {
               el('td', {}, v.other ? '' : (v.base ? '❷に加算' : '乗算'))))))),
     el('div', { class: 'card' },
       el('h3', {}, 'アプリ'),
+      el('p', { class: 'small-note' }, `アプリの版: ${APP_VERSION}`),
       el('div', { class: 'row' },
         el('button', {
           class: 'btn secondary',
@@ -3801,7 +3805,18 @@ async function boot() {
   $('#sheet-backdrop').addEventListener('click', closeSheet);
   switchTab('party');
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    // §57: 新しい版の Service Worker が有効になったら1回だけ読み直す（古い画面のまま残らないように）。
+    // 初回インストール（それまで制御されていない）では読み直さない
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloading) return;
+      reloading = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   }
 }
 
