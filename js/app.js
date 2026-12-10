@@ -385,12 +385,13 @@ const PRESETS = {
     label: '総合強化重視（補正%の合計を最大化）', percent: true,
     weights: { hp: 1, strike_atk: 1, blast_atk: 1, strike_def: 1, blast_def: 1 },
   },
-  // §58: クリティカルの本体値（❶ ≈ 1,300〜1,600 ×★）が入ったので、クリティカル重視の打撃特化を追加。
-  // 打撃攻撃力の ❶（≈25万）とクリティカルの ❶（≈2,500）の桁差 ≈100 を重みで補正し、
-  // 「クリティカル+1% ≒ 打撃攻撃力+1%」として扱う（発生率への効き方は公開検証が無いため等価と仮定）
+  // §58: クリティカルの本体値が入ったので、クリティカル重視の打撃特化を追加。
+  // 重みは ❸ の絶対値の空間。育成済みの打撃攻撃力 ❸（≈100万）とクリティカル ❸（≈4,500）の桁差は ≈220 で、
+  // 220 だと「+1%同士が等価」になり実データでは基礎クリティカルのフラグがほぼ選ばれない。
+  // 400（クリティカル+1% ≒ 打撃攻撃力+2%）にすると、打撃 −17% でクリティカル +19% の構成に切り替わる
   strike_crit: {
     label: '打撃特化（クリティカル重視）',
-    weights: { strike_atk: 1, critical: 100, hp: 0.08, strike_def: 0.6, blast_def: 0.6 },
+    weights: { strike_atk: 1, critical: 400, hp: 0.08, strike_def: 0.6, blast_def: 0.6 },
   },
   blast_total: { label: '射撃特化（総合重視）', weights: { blast_atk: 1, strike_atk: 0, hp: 0.08, strike_def: 0.6, blast_def: 0.6 } },
   blast_pure: { label: '完全射撃特化', weights: { blast_atk: 1 } },
