@@ -1,5 +1,5 @@
 // 探索を UI スレッドから切り離して実行する Web Worker
-import { searchBuilds } from './search.js?v=5933dba5';
+import { searchBuilds } from './search.js?v=0687f2c4';
 
 let skillDefs = null;
 
@@ -8,7 +8,7 @@ self.onmessage = async (ev) => {
   try {
     if (msg.skillDefs) skillDefs = msg.skillDefs;
     if (!skillDefs) {
-      const res = await fetch(new URL('../data/skills.json?v=5933dba5', import.meta.url));
+      const res = await fetch(new URL('../data/skills.json?v=0687f2c4', import.meta.url));
       skillDefs = (await res.json()).skills;
     }
     const out = searchBuilds(msg.weapons, msg.partOptions, {

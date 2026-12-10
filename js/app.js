@@ -2290,6 +2290,9 @@ function fragSlotEffectsView(f, stars) {
       })));
 }
 
+// 編成のフラグ選択の「効果で絞り込み」（§56）。フラグタブとは別に持ち、3スロット続けて選ぶ間は残す
+const pickerEff = { effects: [], effOpen: false };
+
 function openFragPicker(cid, slotIdx) {
   const def = charDef(cid);
   const filter = { q: '', showTop: false };
@@ -2320,7 +2323,13 @@ function openFragPicker(cid, slotIdx) {
       .filter((f) => canEquip(def, f))
       .filter((f) => filter.showTop || !isTournamentOnly(f))
       .filter((f) => !q || (f.name || '').includes(q))
-      .sort((a, b) => fragCount(b.id) - fragCount(a.id) || b.id - a.id);
+      .filter((f) => !pickerEff.effects.length || FE.matchesEffects(fragEffectsOf(f), pickerEff.effects))
+      .sort((a, b) => (pickerEff.effects.length
+        ? FE.effectsScore(fragEffectsOf(b), pickerEff.effects) - FE.effectsScore(fragEffectsOf(a), pickerEff.effects)
+        : 0) || fragCount(b.id) - fragCount(a.id) || b.id - a.id);
+    countLine.textContent = pickerEff.effects.length
+      ? `${list.length} 件（効果: ${pickerEff.effects.map(FE.effectLabel).join(' ＋ ')}。効果量の大きい順）`
+      : `${list.length} 件`;
     grid.replaceChildren(...list.map((f) => {
       const sid = String(f.id);
       const count = fragCount(sid);
@@ -2346,9 +2355,15 @@ function openFragPicker(cid, slotIdx) {
       });
     }));
     if (list.length === 0) {
-      grid.append(el('p', { class: 'hint' }, 'このキャラが装備できるフラグメントがありません。'));
+      grid.append(el('p', { class: 'hint' }, pickerEff.effects.length
+        ? '選んだ効果を全部持つフラグメントはありません。'
+        : 'このキャラが装備できるフラグメントがありません。'));
     }
   };
+  const countLine = el('p', { class: 'hint', style: 'margin:2px 0' });
+  const effHolder = el('div', {});
+  const renderEff = () => effHolder.replaceChildren(effectFilterPanel(() => { renderEff(); rerenderGrid(); }, pickerEff));
+  renderEff();
 
   body.append(
     slotRow,
@@ -2357,6 +2372,8 @@ function openFragPicker(cid, slotIdx) {
       el('input', { type: 'search', placeholder: 'フラグメント名で検索', oninput: (e) => { filter.q = e.target.value; rerenderGrid(); } }),
       el('label', { class: 'check', style: 'margin:0;flex:none' },
         el('input', { type: 'checkbox', checked: filter.showTop, onchange: (e) => { filter.showTop = e.target.checked; rerenderGrid(); } }), '力の大会も表示')),
+    effHolder,
+    countLine,
     grid);
   rerenderGrid();
   openSheet('フラグメントを選択', body);
@@ -2854,8 +2871,7 @@ function fragEffectsOf(frag) {
   return e;
 }
 /** 一覧・オススメ共通の「効果で絞り込み」パネル。選択は AND（全部持つものだけ） */
-function effectFilterPanel(onChange) {
-  const f = ui.fragFilter;
+function effectFilterPanel(onChange, f = ui.fragFilter) {
   const sel = new Set(f.effects);
   const toggle = (k) => () => {
     f.effects = sel.has(k) ? f.effects.filter((x) => x !== k) : [...f.effects, k];
@@ -2865,7 +2881,7 @@ function effectFilterPanel(onChange) {
     el('summary', {}, f.effects.length ? `効果で絞り込み（${f.effects.length}件選択中）` : '効果で絞り込み'),
     el('p', { class: 'small-note' },
       '選んだ効果を全部持つフラグだけを出します（条件つきの効果・選択式スロットの選択肢も含む）。'
-      + '一覧では選んだ効果の効果量（最大値）が大きい順に並びます。'),
+      + '一覧と編成のフラグ選択では、選んだ効果の効果量（最大値）が大きい順に並びます。'),
     FE.EFFECT_GROUPS.map((g) => el('div', { class: 'filter-section' },
       el('div', { class: 'filter-label' }, g.label),
       el('div', { class: 'chip-row' }, g.keys.map(([k, label]) =>
