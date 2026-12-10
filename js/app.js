@@ -14,6 +14,7 @@ import {
 import * as store from './store.js';
 import { placeChar, stillInParty, proudLeadersOf, sanitizeThird, PROUD_PER_TEAM_MAX } from './party_rules.js';
 import * as FR from './frag_rank.js';
+import * as FE from './frag_effects.js';
 import { isKnownRarity } from './rarity.js';
 import { parseCharacterListHTML, parseTagSelectHTML } from './parser.js';
 
@@ -47,7 +48,7 @@ const ui = {
     penalizeUnmetCond: true,
   },
   charFilter: null, // defaultCharFilter() で初期化（boot 時）
-  fragFilter: { q: '', rarity: '', ownedOnly: false, owned: '', view: 'list' }, // owned: '' | 'owned' | 'unowned'（§41）/ view: 'list' | 'rec'（§49）
+  fragFilter: { q: '', rarity: '', ownedOnly: false, owned: '', view: 'list', effects: [], effOpen: false }, // owned: '' | 'owned' | 'unowned'（§41）/ view: 'list' | 'rec'（§49）
   // オススメフラグメント（§49）: 評価軸・実戦の想定・並び・絞り込み
   rec: { axis: 'total', assume: 'full', sort: 'build', exclusive: false, owned: '', q: '', limit: 60, noCond: false },
   calc: {
@@ -2844,6 +2845,44 @@ function fragViewSwitch() {
     el('button', { class: `chip${f.view === 'rec' ? ' on' : ''}`, onclick: () => { f.view = 'rec'; renderFrags(); } }, 'オススメ（強さランキング）'));
 }
 
+// ---------------------------------------------------------------- 効果で絞り込み（§55）
+const fragEffCache = new WeakMap();
+/** フラグ1枚の効果キー → 最大効果量（ゲームデータのオブジェクトごとにキャッシュ） */
+function fragEffectsOf(frag) {
+  let e = fragEffCache.get(frag);
+  if (!e) { e = FE.fragmentEffects(frag); fragEffCache.set(frag, e); }
+  return e;
+}
+/** 一覧・オススメ共通の「効果で絞り込み」パネル。選択は AND（全部持つものだけ） */
+function effectFilterPanel(onChange) {
+  const f = ui.fragFilter;
+  const sel = new Set(f.effects);
+  const toggle = (k) => () => {
+    f.effects = sel.has(k) ? f.effects.filter((x) => x !== k) : [...f.effects, k];
+    onChange();
+  };
+  const det = el('details', { class: 'card sub-card eff-filter', ontoggle: (e) => { f.effOpen = e.target.open; } },
+    el('summary', {}, f.effects.length ? `効果で絞り込み（${f.effects.length}件選択中）` : '効果で絞り込み'),
+    el('p', { class: 'small-note' },
+      '選んだ効果を全部持つフラグだけを出します（条件つきの効果・選択式スロットの選択肢も含む）。'
+      + '一覧では選んだ効果の効果量（最大値）が大きい順に並びます。'),
+    FE.EFFECT_GROUPS.map((g) => el('div', { class: 'filter-section' },
+      el('div', { class: 'filter-label' }, g.label),
+      el('div', { class: 'chip-row' }, g.keys.map(([k, label]) =>
+        el('button', { class: `chip${sel.has(k) ? ' on' : ''}`, onclick: toggle(k) }, label))))),
+    f.effects.length
+      ? el('button', { class: 'btn secondary', style: 'margin-top:6px', onclick: () => { f.effects = []; onChange(); } }, '効果の選択をクリア')
+      : null);
+  det.open = !!f.effOpen;
+  return det;
+}
+/** 選択中の効果（オススメ用の短い表示） */
+function selectedEffectsLine() {
+  const f = ui.fragFilter;
+  if (!f.effects.length) return null;
+  return el('p', { class: 'small-note', style: 'margin:2px 0' }, `効果: ${f.effects.map(FE.effectLabel).join(' ＋ ')}`);
+}
+
 function renderFrags() {
   const root = $('#frags-view');
   const f = ui.fragFilter;
@@ -2858,7 +2897,10 @@ function renderFrags() {
       .filter((x) => !q || (x.name || '').includes(q))
       // 所持0にしたフラグメントを一覧で見られるように（§41: これから作る物の確認用）
       .filter((x) => f.owned === '' || (f.owned === 'owned') === (fragCount(x.id) > 0))
-      .sort((a, b) => b.id - a.id);
+      .filter((x) => !f.effects.length || FE.matchesEffects(fragEffectsOf(x), f.effects))
+      .sort((a, b) => (f.effects.length
+        ? FE.effectsScore(fragEffectsOf(b), f.effects) - FE.effectsScore(fragEffectsOf(a), f.effects)
+        : 0) || b.id - a.id);
     grid.replaceChildren(...list.map((x) =>
       fragTile(x, { onclick: () => openFragSheet(String(x.id)) })));
     if (list.length === 0) grid.append(el('p', { class: 'hint' }, '該当なし'));
@@ -2890,6 +2932,7 @@ function renderFrags() {
         class: `chip${f.owned === 'unowned' ? ' on' : ''}`,
         onclick: () => { f.owned = f.owned === 'unowned' ? '' : 'unowned'; renderFrags(); },
       }, `所持0のもの（${zeroCount()}）`)),
+    effectFilterPanel(renderFrags),
     grid);
   rerenderGrid();
 }
@@ -2974,7 +3017,8 @@ function renderRecommend(root) {
   const q = r.q.trim();
   let rows = res.rows
     .filter((x) => !q || (x.frag.name || '').includes(q))
-    .filter((x) => r.owned === '' || (r.owned === 'owned') === (fragCount(x.frag.id) > 0));
+    .filter((x) => r.owned === '' || (r.owned === 'owned') === (fragCount(x.frag.id) > 0))
+    .filter((x) => !ui.fragFilter.effects.length || FE.matchesEffects(fragEffectsOf(x.frag), ui.fragFilter.effects));
   if (r.sort === 'solo') rows = [...rows].sort((a, b) => a.soloRank - b.soloRank);
   else if (r.sort === 'jump') rows = rows.filter((x) => x.buildRank <= 200).sort((a, b) => b.jump - a.jump || a.buildRank - b.buildRank);
   else if (r.sort === 'new') {
@@ -3040,6 +3084,8 @@ function renderRecommend(root) {
       chip(r.owned === 'unowned', '未所持のもの', set('owned', r.owned === 'unowned' ? '' : 'unowned')),
       chip(r.exclusive, '専用フラグも含める', set('exclusive', !r.exclusive)),
       chip(r.noCond, '条件つきの効果を数えない', set('noCond', !r.noCond))),
+    effectFilterPanel(() => { r.limit = 60; renderFrags(); }),
+    selectedEffectsLine(),
     el('p', { class: 'hint' }, `${rows.length} 件（${fmt(performance.now() - t0, 0)}ms）`
       + (r.sort === 'jump' ? '。化ける順は実戦200位以内から' : '')),
     el('div', { class: 'rec-list' }, shown.map(rowEl)),
