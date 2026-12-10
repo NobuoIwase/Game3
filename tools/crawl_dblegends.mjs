@@ -321,10 +321,11 @@ export function parseCharacterPage(html, id) {
       return { id: aid, name, text, groups: parseAbilityText(text, tagNameToId) };
     });
 
-  const st = (o, keys) => Object.fromEntries(
-    [['hp', 'hp'], ['strike_atk', 'sa'], ['blast_atk', 'ba'], ['strike_def', 'sd'], ['blast_def', 'bd'],
-     ['critical', 'cri'], ['ki_recovery', 'ki_rec']]
-      .map(([our, site]) => [our, Number((o || {})[site]) || 0])
+  // クリティカルはソウル・ZENKAI追加ステでは cri、ZENKAI倍率（pl）では lk（§58）。気力回復速度は pl で ki
+  const st = (o) => Object.fromEntries(
+    [['hp', ['hp']], ['strike_atk', ['sa']], ['blast_atk', ['ba']], ['strike_def', ['sd']], ['blast_def', ['bd']],
+     ['critical', ['cri', 'lk']], ['ki_recovery', ['ki_rec', 'ki']]]
+      .map(([our, keys]) => [our, Number(keys.map((k) => (o || {})[k]).find((v) => v != null)) || 0])
   );
 
   return {
@@ -343,6 +344,10 @@ export function parseCharacterPage(html, id) {
     // 参照サイトの計算式: ((Lv補間(min,max) + ソウル + min) × (1+限界突破率[★])) を、
     // ZENKAI時は倍率 pl で掛けて ex[ZENKAIレベル-1] を足す
     stat_curve: {
+      // クリティカル・気力回復速度の本体値（§58）。min/max には無く、キャラ直下の lk / ki にある。
+      // クリティカル = ★補正((lk + ソウル))、気力回復速度 = ki（★の影響なし）。ZENKAI時は pl を掛ける
+      lk: Number(d.lk) || 0,
+      ki: Number(d.ki) || 0,
       min: st(d.min),
       max: st(d.max),
       ex: (d.ex || []).map((e) => st(e)),
@@ -1006,6 +1011,8 @@ async function main() {
         if (c.zenkai && !(cached.zenkai_ability || []).length) refresh.add(String(c.id));
         // ★・ZENKAIレベル計算用の素データが無い（§51 より前に取得した）キャラも取り直す
         else if (!cached.stat_curve) refresh.add(String(c.id));
+        // クリティカル・気力回復速度の本体値（§58）が無いキャラも取り直す
+        else if (cached.stat_curve.lk == null) refresh.add(String(c.id));
       } catch { refresh.add(String(c.id)); }
     }
     const zenkaiGap = refresh.size;
