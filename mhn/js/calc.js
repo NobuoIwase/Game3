@@ -9,7 +9,7 @@
 //
 // 条件付きスキルは「効果量 × 発動率」で按分する（線形近似）。
 
-import { SKILL_EFFECTS, DAMAGE_ELEMENTS, defaultRate } from './model.js?v=0687f2c4';
+import { SKILL_EFFECTS, DAMAGE_ELEMENTS, defaultRate } from './model.js?v=ea82727d';
 
 export const BASE_CRIT_MUL = 125;
 export const NEG_CRIT_MUL = 75;

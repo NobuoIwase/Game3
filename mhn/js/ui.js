@@ -1,5 +1,5 @@
 // 画面部品（アイコン・シート）
-import { ELEMENTS, WEAPON_TYPES, PART_NAMES } from './model.js?v=0687f2c4';
+import { ELEMENTS, WEAPON_TYPES, PART_NAMES } from './model.js?v=ea82727d';
 
 let UD = null;
 export function setUiData(d) { UD = d; }
