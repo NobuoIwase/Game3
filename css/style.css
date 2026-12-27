@@ -477,6 +477,9 @@ hr { border: none; border-top: 1px solid var(--border); margin: 10px 0; }
 }
 /* 所持マークが重ならないように、アビリティ行を出す時だけ上へ逃がす */
 .char-tile.has-ab .owned-mark { bottom: calc(24% + 12px); }
+/* 実装順（専用フラグ）の行とアビリティ数値行を両方出すときは上下に並べる（§60） */
+.char-tile .ab-line ~ .ab-line { bottom: calc(24% + 11px); }
+.char-tile.has-ab .ab-line ~ .ab-line ~ .owned-mark, .char-tile.has-ab:has(.ab-line ~ .ab-line) .owned-mark { bottom: calc(24% + 23px); }
 
 /* ============ オススメフラグメント（§49） ============ */
 .rec-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }

@@ -15,9 +15,10 @@ import * as store from './store.js';
 import { placeChar, stillInParty, proudLeadersOf, sanitizeThird, PROUD_PER_TEAM_MAX } from './party_rules.js';
 import * as FR from './frag_rank.js';
 import * as FE from './frag_effects.js';
+import { RELEASE_MODES, exclusiveFragIndex, releaseValue, formatFragDate } from './release_order.js';
 
 // アプリの版。sw.js の CACHE（dbl-frag-opt-<版>）と同じにする（テストで照合 — §57）
-const APP_VERSION = 'v57';
+const APP_VERSION = 'v58';
 import { isKnownRarity } from './rarity.js';
 import { parseCharacterListHTML, parseTagSelectHTML } from './parser.js';
 
@@ -66,7 +67,7 @@ const ELEMENTS = ['RED', 'YEL', 'PUR', 'GRN', 'BLU', 'LGT', 'DRK'];
 // ---------------------------------------------------------------- キャラのソート/フィルタ（ゲームのソート・フィルタ画面準拠）
 
 const CHAR_SORTS = [
-  ['id', '入手順'], ['card_no', 'カード番号'], ['rarity', 'レアリティ'], ['element', '属性'],
+  ['release', '実装順'], ['id', '入手順'], ['card_no', 'カード番号'], ['rarity', 'レアリティ'], ['element', '属性'],
   ['stars', '限界突破'], ['hp', '体力'], ['strike_atk', '打撃攻撃'], ['blast_atk', '射撃攻撃'],
   ['strike_def', '打撃防御'], ['blast_def', '射撃防御'], ['critical', 'クリティカル'], ['ki_recovery', '気力回復'],
   ['ab_z', 'Zアビの数値'], ['ab_zenkai', 'ZENKAIアビの数値'], ['ab_all', 'アビリティ合計'],
@@ -111,7 +112,7 @@ const GENDER_TAGS = [10000, 10001, 10002, 10003]; // 男/女/不明/その他
 
 function defaultCharFilter() {
   return {
-    q: '', sort: 'id', desc: true,
+    q: '', sort: 'id', desc: true, relMode: 'char', // relMode: 実装順の基準（§60）
     els: [], rarities: [], ll: false, styles: [],
     owned: '', zenkai: false, tagName: '', zStat: '',
     tagSel: { tag: '', episode: '', chara: '', event: '' }, // 種類ごとの指定（§52）。どれもAND
@@ -157,9 +158,11 @@ function applyCharSortFilter(defs, f) {
     (!f.zStat || charBoostsStat(d, f.zStat)) &&
     (f.siteTags.length === 0 || f.siteTags.every((t) => (d.site_tags || []).includes(t))));
 
+  const relIdx = f.sort === 'release' && f.relMode === 'frag' ? exclusiveIndex() : null;
   const val = (d) => {
     switch (f.sort) {
       case 'id': return d.id;
+      case 'release': return releaseValue(d, f.relMode || 'char', relIdx);
       case 'rarity': return RARITY_ORDER[d.rarity] || 0;
       case 'element': return ELEMENTS.indexOf(d.element);
       case 'stars': return charMy(d.id) ? (Number(charMy(d.id).stars) || 0) : (isOwned(d.id) ? 7 : -1);
@@ -175,6 +178,7 @@ function applyCharSortFilter(defs, f) {
     let c;
     if (f.sort === 'card_no') c = String(a.card_no || '').localeCompare(String(b.card_no || ''));
     else c = val(a) - val(b);
+    if (c === 0 && f.sort === 'release') c = (Number(a.rel ?? a.id) || 0) - (Number(b.rel ?? b.id) || 0); // 同じ日はキャラの実装順
     return c !== 0 ? dir * c : b.id - a.id; // 同値は入手順（新しい順）
   });
   return list;
@@ -281,6 +285,20 @@ function aceControls(m) {
       + '装備の取り合いでもエースを優先します。'));
 }
 
+// ---------------------------------------------------------------- 実装順（§60）
+let _exclIdx = { game: null, idx: null };
+/** キャラID → 専用のユニーク・プラチナフラグ（新しい順）。ゲームデータごとにキャッシュ */
+function exclusiveIndex() {
+  if (_exclIdx.game !== state.game) _exclIdx = { game: state.game, idx: exclusiveFragIndex(state.game.characters, state.game.fragments) };
+  return _exclIdx.idx;
+}
+/** 専用フラグ実装順のとき、タイルの下に出す「何がいつ来たか」 */
+function releaseNoteLine(def, f) {
+  if (f.sort !== 'release' || f.relMode !== 'frag') return null;
+  const top = exclusiveIndex().get(String(def.id))?.[0];
+  return el('div', { class: 'ab-line' }, top ? `${RARITY_LABELS[top.rarity] || top.rarity} ${formatFragDate(top.date)}` : '専用フラグなし');
+}
+
 function charFilterControls(f, onChange) {
   // チップは押しても作り直されない（一覧だけ再描画する）ため、選択状態を自前で塗り直す。
   // 「獲得済み/未獲得」のような排他チップもあるので、1つ押したら全チップを塗り直す。
@@ -318,6 +336,11 @@ function charFilterControls(f, onChange) {
         ids.map((id) => el('option', { value: String(id), selected: String(f.tagSel[g.key]) === String(id) },
           `${tagName(id)}（${tagCount.get(id)}）`))));
   };
+  // 実装順の基準（§60）。実装順を選んでいるときだけ出す
+  const relRow = el('div', { class: 'chip-row' },
+    el('span', { class: 'small-note', style: 'align-self:center' }, '新しさの基準:'),
+    RELEASE_MODES.map(([k, label]) => chip(label, () => (f.relMode || 'char') === k, () => { f.relMode = k; })));
+  relRow.hidden = f.sort !== 'release';
   return el('div', {},
     el('div', { class: 'filter-row sticky-bar' },
       el('input', {
@@ -326,12 +349,13 @@ function charFilterControls(f, onChange) {
       }),
       el('select', {
         style: 'flex:none;width:110px',
-        onchange: (e) => { f.sort = e.target.value; onChange(); },
+        onchange: (e) => { f.sort = e.target.value; relRow.hidden = f.sort !== 'release'; onChange(); },
       }, CHAR_SORTS.map(([k, label]) => el('option', { value: k, selected: f.sort === k }, label))),
       el('button', {
         class: 'chip on', style: 'flex:none',
         onclick: (e) => { f.desc = !f.desc; e.target.textContent = f.desc ? '降順▼' : '昇順▲'; onChange(); },
       }, f.desc ? '降順▼' : '昇順▲')),
+    relRow,
     el('details', {},
       el('summary', {}, 'フィルタ'),
       section('レアリティ',
@@ -767,7 +791,7 @@ function switchTab(name) {
 function charTile(def, opts = {}) {
   const owned = isOwned(def.id);
   return el('div', {
-    class: `char-tile el-${def.element}${opts.showAbility ? ' has-ab' : ''}`,
+    class: `char-tile el-${def.element}${opts.showAbility || opts.note ? ' has-ab' : ''}`,
     onclick: opts.onclick,
   },
     lazyImg(def.image, def.name),
@@ -776,7 +800,8 @@ function charTile(def, opts = {}) {
     def.zenkai ? el('div', { class: 'll-tag', style: 'top:12px;background:linear-gradient(180deg,#9be08a,#3fa04f);color:#0c2a10' }, 'ZK') : null,
     owned && opts.showOwned !== false ? el('div', { class: 'owned-mark' }, '✓') : null,
     el('div', { class: 'cname' }, def.name),
-    opts.showAbility ? abilityTagLine(def) : null);
+    opts.showAbility ? abilityTagLine(def) : null,
+    opts.note || null);
 }
 
 /** タイル下に出すアビリティ数値の1行（§40）。素の数値＝条件を無視した最大値 */
@@ -2214,6 +2239,7 @@ function openCharPicker(slotIndex) {
     const defs = applyCharSortFilter(Object.values(state.game.characters), filter);
     grid.replaceChildren(...defs.map((d) => {
       const tile = charTile(d, {
+        note: releaseNoteLine(d, filter),
         onclick: async () => {
           const sid = String(d.id);
           const prev = ui.party.memberIds[slotIndex];
@@ -2502,7 +2528,7 @@ function renderChars() {
       ? `全 ${total} 体 / 所持登録 ${Object.keys(state.my.characters).length} 体。タップで詳細・所持登録。`
       : `表示中 ${defs.length} 体（全 ${total} 体中）/ 所持登録 ${Object.keys(state.my.characters).length} 体。`;
     grid.replaceChildren(...defs.map((d) =>
-      charTile(d, { onclick: () => openCharSheet(String(d.id)), showAbility: f.showAbility })));
+      charTile(d, { onclick: () => openCharSheet(String(d.id)), showAbility: f.showAbility, note: releaseNoteLine(d, f) })));
     if (defs.length === 0) grid.append(el('p', { class: 'hint' }, '該当するキャラがいません。フィルタをリセットしてください。'));
   };
   root.replaceChildren(

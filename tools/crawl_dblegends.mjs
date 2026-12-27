@@ -25,6 +25,8 @@ import { computeSiteTags, exclusiveUniqueFragments } from '../js/site_tags.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BASE = process.env.DBL_BASE || 'https://jp.dblegends.net';
+// フラグの実装日だけは英語版から取る（日本語版の装備一覧はデータが空 — §60）
+const EQUIP_DATES_URL = process.env.DBL_EQUIP_DATES_URL || 'https://dblegends.net/equipment';
 const DELAY_MS = Number(process.env.DBL_DELAY_MS || 2500);
 const CRAWL = join(ROOT, 'game_data', 'crawl');
 const UA = 'personal-fragment-tool/1.0 (individual use)';
@@ -45,7 +47,7 @@ async function politeFetch(path, opts = {}) {
   if (wait > 0) await sleep(wait);
   lastFetch = Date.now();
   const headers = { 'User-Agent': UA };
-  let url = BASE + path;
+  let url = /^https?:\/\//.test(path) ? path : BASE + path;
   if (opts.fresh) {
     headers['Cache-Control'] = 'no-cache';
     headers['Pragma'] = 'no-cache';
@@ -542,6 +544,13 @@ export function parseCharacterList(html) {
       card_no: card,
     });
   }
+  // 実装順（§60）。script#rel = キャラの実装順、script#relzk = ZENKAI覚醒キャラを覚醒時点に置いた実装順
+  const rel = scriptJSON(html, 'rel') || {};
+  const relzk = scriptJSON(html, 'relzk') || {};
+  for (const c of chars) {
+    if (rel[String(c.id)] != null) c.rel = Number(rel[String(c.id)]);
+    if (relzk[String(c.id)] != null) c.rel_zk = Number(relzk[String(c.id)]);
+  }
   const tags = {};
   const sel = html.match(/<select[^>]*id="filterTAGS"[^>]*>(.*?)<\/select>/s);
   if (sel) {
@@ -551,6 +560,22 @@ export function parseCharacterList(html) {
     }
   }
   return { chars, tags };
+}
+
+/**
+ * フラグメントの実装日（§60）。日本語版の装備一覧は script#eqdata が空のため、英語版（同じID）から取る。
+ * items[i] = [id, row, 覚醒, 覚醒元, 条件, 効果, …, レアリティ, 実装日(YYYYMMDD)]。
+ * 2018-07（サービス開始時）と 2020-11-18（記録開始前のまとめ）は「その日以前」の意味
+ * @returns {Object<string, number>} id → YYYYMMDD（0 は除く）
+ */
+export function parseEquipDates(html) {
+  const d = scriptJSON(html, 'eqdata');
+  const out = {};
+  for (const it of (d && d.items) || []) {
+    const id = Number(it?.[0]), date = Number(it?.[11]);
+    if (id && date > 20000000) out[String(id)] = date;
+  }
+  return out;
 }
 
 export function parseEquipList(html) {
@@ -768,6 +793,9 @@ async function merge() {
       rarity: meta.rarity,
       zenkai: meta.zenkai,
       lf: meta.lf || detail?.ll || false,
+      // 実装順（§60）。rel_zk は ZENKAI覚醒キャラを覚醒した時点に置いた順
+      ...(meta.rel != null ? { rel: meta.rel } : {}),
+      ...(meta.rel_zk != null ? { rel_zk: meta.rel_zk } : {}),
       image: detail?.image || '',
       // タッグキャラ・変身キャラはサイト側が「人数（形態）ぶん」タグを並べるため
       // 同じタグが2回出る（例: ドーレ＆ネイズ = 男/SPARKING/劇場版編… ×2）。
@@ -795,6 +823,9 @@ async function merge() {
     };
   }
 
+  let prevFragments = {};
+  try { prevFragments = JSON.parse(await readFile(join(ROOT, 'game_data', 'fragments.json'), 'utf8')); }
+  catch { /* 初回 */ }
   const fragmentsOut = {};
   for (const [id, e] of Object.entries(equips)) {
     // 効果条件付きスロットを原文の並び順で再解析する。
@@ -863,6 +894,9 @@ async function merge() {
     // 装備条件をタグID条件に解析する（変身後タグ持ちキャラの装備可否再判定用 — §24）
     const eqCond = parseEquipConditionText(e.condition_text, tagNameToId);
     if (eqCond) e.equip_cond = eqCond; else delete e.equip_cond;
+    // 実装日（§60）。今回取れなければ前回の公開データの値を残す
+    const date = (listMeta.equipDates || {})[id] ?? prevFragments[id]?.date;
+    if (date) e.date = date; else delete e.date;
     fragmentsOut[id] = e;
   }
 
@@ -995,7 +1029,14 @@ async function main() {
         + '古い一覧を返された可能性があります。時間をおいて再実行してください。');
       process.exit(1);
     }
-    await writeFile(join(CRAWL, 'list.json'), JSON.stringify({ chars, tags, equipIds }, null, 1));
+    // フラグの実装日（§60）。取れなくても致命的ではない（前回の公開データの値を使う）
+    let equipDates = {};
+    try {
+      const { html: enEquipHtml } = await politeFetch(EQUIP_DATES_URL, { fresh: true });
+      equipDates = parseEquipDates(enEquipHtml || '');
+      console.log(`フラグの実装日: ${Object.keys(equipDates).length} 件`);
+    } catch (e) { console.warn(`フラグの実装日を取得できませんでした（前回の値を使います）: ${e.message}`); }
+    await writeFile(join(CRAWL, 'list.json'), JSON.stringify({ chars, tags, equipIds, equipDates }, null, 1));
     console.log(`キャラ ${chars.length} 体 / 装備 ${equipIds.length} 件`);
 
     // 既存キャラページの再取得（§28）。--update は「未取得のページ」しか見ないため、
